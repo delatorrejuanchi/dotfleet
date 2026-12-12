@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dotfleet"
+version = "0.1.0"
+description = "Manage dotfiles in Git and deploy them across your machines."
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+keywords = ["configuration-management", "dotfiles", "deployment"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+dependencies = [
+    "tomlkit>=0.15.1,<1",
+]
+
+[project.urls]
+Homepage = "https://github.com/delatorrejuanchi/dotfleet"
+Repository = "https://github.com/delatorrejuanchi/dotfleet"
+Issues = "https://github.com/delatorrejuanchi/dotfleet/issues"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.135,<7",
+    "ruff>=0.12,<1",
+    "ty>=0.0.99,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dotfleet"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "LICENSE",
+    "pyproject.toml",
+    "src",
+    "tests",
+    "uv.lock",
+]
+
+[tool.ruff]
+target-version = "py314"
+
+[tool.ruff.per-file-target-version]
+"src/dotfleet/contract/**" = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "RUF",
+    "ANN",
+    "ARG",
+    "C4",
+    "PTH",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**.py" = ["ARG001", "ARG002"]
