@@ -45,6 +45,8 @@ packages = ["src/dotfleet"]
 
 [tool.hatch.build.targets.sdist]
 only-include = [
+    ".github/workflows",
+    ".github/verify_release.py",
     "LICENSE",
     "README.md",
     "docs",

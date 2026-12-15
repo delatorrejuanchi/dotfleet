@@ -1,0 +1,288 @@
+name: Check
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            filesystem: apfs
+            controller: "3.15"
+          - runner: ubuntu-24.04
+            filesystem: ext4
+            controller: "3.14"
+          - runner: ubuntu-24.04
+            filesystem: btrfs
+            controller: "3.15"
+          - runner: ubuntu-24.04
+            filesystem: overlayfs
+            controller: "3.14"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: "${{ matrix.controller }}"
+      - name: Prepare test filesystem
+        shell: bash
+        env:
+          TEST_FILESYSTEM: ${{ matrix.filesystem }}
+        run: |
+          test_root="$RUNNER_TEMP/dotfleet-tests"
+          mkdir -p "$test_root"
+          if [ "$TEST_FILESYSTEM" = btrfs ]; then
+            sudo apt-get update
+            sudo apt-get install -y btrfs-progs
+            image="$RUNNER_TEMP/dotfleet-btrfs.img"
+            truncate -s 512M "$image"
+            mkfs.btrfs -q "$image"
+            sudo mount -o loop "$image" "$test_root"
+            sudo chown "$(id -u):$(id -g)" "$test_root"
+          elif [ "$TEST_FILESYSTEM" = overlayfs ]; then
+            ovl="$RUNNER_TEMP/dotfleet-ovl"
+            mkdir -p "$ovl/lower" "$ovl/upper" "$ovl/work"
+            sudo mount -t overlay overlay \
+              -o "lowerdir=$ovl/lower,upperdir=$ovl/upper,workdir=$ovl/work" \
+              "$test_root"
+            sudo chown "$(id -u):$(id -g)" "$test_root"
+          fi
+          case "$TEST_FILESYSTEM" in
+            apfs)
+              fs=$(df -Y "$test_root" | awk 'NR==2 {print $2}')
+              test "$fs" = apfs || { echo "expected apfs, got $fs" >&2; exit 1; }
+              ;;
+            ext4|btrfs)
+              fs=$(findmnt -no FSTYPE -T "$test_root")
+              if [ "$fs" != "$TEST_FILESYSTEM" ]; then
+                echo "expected $TEST_FILESYSTEM, got $fs" >&2
+                exit 1
+              fi
+              ;;
+            overlayfs)
+              fs=$(findmnt -no FSTYPE -T "$test_root")
+              test "$fs" = overlay || { echo "expected overlay, got $fs" >&2; exit 1; }
+              ;;
+          esac
+          echo "TMPDIR=$test_root" >> "$GITHUB_ENV"
+      - run: uv sync --locked
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen ruff format --check .
+      - run: uv run --frozen ty check
+      - run: >-
+          uv run --frozen ty check --python-version 3.12
+          src/dotfleet/contract src/dotfleet/target_runtime
+      - run: uv run --frozen python -m unittest discover -s tests
+      - name: Verify Python 3.12 streamed target runtime
+        shell: bash
+        run: |
+          set -eu
+          uv python install 3.12
+          py312="$(uv python find 3.12)"
+          "$py312" -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          DOTFLEET_TEST_PYTHON="$py312" \
+            uv run --frozen python -m unittest \
+              tests/test_runtime_bundle.py \
+              tests/test_ssh_transport.py \
+              tests/test_remote_launch.py \
+              tests/test_streamed_runtime.py
+      - name: Verify cross-mount tmpfs home and ext4 state
+        if: matrix.filesystem == 'ext4'
+        shell: bash
+        run: |
+          set -eu
+          cross_root="$TMPDIR/dotfleet-cross"
+          tmpfs_home="$cross_root/tmpfs-home"
+          ext4_state="$cross_root/ext4-state"
+          mkdir -p "$tmpfs_home" "$ext4_state"
+          sudo mount -t tmpfs -o size=32M tmpfs "$tmpfs_home"
+          sudo chown "$(id -u):$(id -g)" "$tmpfs_home"
+          trap 'sudo umount "$tmpfs_home" || true; rm -rf "$cross_root"' EXIT
+          test "$(findmnt -no FSTYPE -T "$tmpfs_home")" = tmpfs
+          test "$(findmnt -no FSTYPE -T "$ext4_state")" = ext4
+          test "$(stat -c %d "$tmpfs_home")" != "$(stat -c %d "$ext4_state")"
+          DOTFLEET_CROSS_HOME="$tmpfs_home" DOTFLEET_CROSS_STATE="$ext4_state" \
+            uv run --frozen python -m unittest tests/test_portable_filesystems.py -v
+      - name: Build and verify the packaged installation
+        if: matrix.filesystem == 'apfs' || matrix.filesystem == 'ext4'
+        shell: bash
+        env:
+          UV_TOOL_DIR: ${{ runner.temp }}/tools
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/bin
+        run: |
+          set -eu
+          source_dir=$(mktemp -d "$RUNNER_TEMP/dotfleet-build.XXXXXXXX")
+          git archive "$GITHUB_SHA" | tar -x -C "$source_dir"
+          uv build --no-sources --out-dir "$RUNNER_TEMP/dist" "$source_dir"
+          uv tool install "$RUNNER_TEMP"/dist/dotfleet-*.whl
+          "$UV_TOOL_BIN_DIR/dotfleet" --version
+          "$UV_TOOL_BIN_DIR/dotfleet" --help
+          # The installed wheel resolves Jinja and TOMLKit independently of uv.lock.
+          wheel_python="$UV_TOOL_DIR/dotfleet/bin/python"
+          "$wheel_python" -m unittest tests.test_committed_source -k template
+          "$wheel_python" -m unittest \
+            tests.test_toml_consumer_contract tests.test_domain_merge
+      - name: Deploy from the wheel to fresh accounts
+        if: matrix.filesystem == 'apfs' || matrix.filesystem == 'ext4'
+        shell: bash
+        run: |
+          set -eu
+          bin="$RUNNER_TEMP/bin/dotfleet"
+          work=$(mktemp -d "$RUNNER_TEMP/dotfleet-first-use.XXXXXXXX")
+          case "$RUNNER_OS" in
+            macOS) state='Library/Application Support/dotfleet' ;;
+            Linux) state='.local/state/dotfleet' ;;
+          esac
+          test ! -e "$HOME/$state"
+          test ! -e "$HOME/.dotfleet-wheel-check"
+          mkdir -p "$work/source/.dotfleet"
+          cd "$work/source"
+          git init -q
+          git config user.name 'Dotfleet CI'
+          git config user.email ci@example.invalid
+          printf 'schema_version = 1\nsource_id = "example/wheel-check"\n' \
+            > .dotfleet/source.toml
+          printf 'installed from the wheel\n' > .dotfleet-wheel-check
+          git add .
+          git commit -qm 'Verify packaged deployment'
+          check_clean() {
+            "$bin" status "$1" --format json > "$work/status.json"
+            python3 - "$1" "$work/status.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[2]) as file:
+              target, = json.load(file)["targets"]
+          assert target["status"] == "clean"
+          assert target["selector"] == sys.argv[1]
+          PY
+          }
+          "$bin" plan
+          test ! -e "$HOME/$state"
+          "$bin" deploy self
+          check_clean self
+          cmp .dotfleet-wheel-check "$HOME/.dotfleet-wheel-check"
+          if [ "$RUNNER_OS" = macOS ]; then exit 0; fi
+
+          if [ ! -x /usr/sbin/sshd ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y openssh-server
+          fi
+          /usr/bin/python3 -c \
+            'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          receiver="dfwheel${GITHUB_RUN_ID}"
+          sudo useradd --system --create-home --shell /bin/sh --password '*' "$receiver"
+          remote_home=$(getent passwd "$receiver" | cut -d: -f6)
+          eval "$(ssh-agent -s)"
+          cleanup() {
+            ssh -O exit receiver 2>/dev/null || true
+            ssh-agent -k >/dev/null
+            if [ -f "/run/$receiver.pid" ]; then
+              sudo kill "$(cat "/run/$receiver.pid")"
+            fi
+            # The hosted runner discards the account when the job ends.
+          }
+          trap cleanup EXIT
+          ssh-keygen -q -t ed25519 -N '' -f "$work/client"
+          ssh-keygen -q -t ed25519 -N '' -f "$work/host"
+          ssh-add "$work/client"
+          sudo install -o "$receiver" -m 600 "$work/client.pub" \
+            "$remote_home/authorized_keys"
+
+          sudo install -d -m 755 /run/sshd
+          sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -p 22222 \
+            -o ListenAddress=127.0.0.1 -o "PidFile=/run/$receiver.pid" \
+            -o "AllowUsers=$receiver" -o AuthenticationMethods=publickey \
+            -o DisableForwarding=yes -o AuthorizedKeysFile=authorized_keys
+
+          mkdir -p "$HOME/.ssh/sockets"
+          chmod 700 "$HOME/.ssh" "$HOME/.ssh/sockets"
+          printf '[127.0.0.1]:22222 %s\n' "$(cat "$work/host.pub")" \
+            >> "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          cat >> "$HOME/.ssh/config" <<EOF
+          Host receiver
+            HostName 127.0.0.1
+            Port 22222
+            User $receiver
+            IdentityFile $work/client
+            ControlMaster auto
+            ControlPath $HOME/.ssh/sockets/%C
+            ControlPersist 30s
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes receiver true
+
+          "$bin" target add receiver --python /usr/bin/python3
+          "$bin" deploy receiver
+          check_clean receiver
+          sudo -u "$receiver" cat "$remote_home/.dotfleet-wheel-check" |
+            cmp .dotfleet-wheel-check -
+
+          # A fresh edit blocks the update until the user chooses Git.
+          printf 'local edit\n' | ssh receiver 'cat > .dotfleet-wheel-check'
+          printf 'updated from the wheel\n' > .dotfleet-wheel-check
+          git commit -qam 'Update the packaged deployment'
+          status=0
+          "$bin" deploy receiver || status=$?
+          test "$status" = 2
+          ssh receiver 'cat .dotfleet-wheel-check' | cmp - <(printf 'local edit\n')
+          "$bin" deploy receiver --use-source .dotfleet-wheel-check \
+            --format json > "$work/applied.json"
+          python3 - "$work/applied.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as file:
+              target, = json.load(file)["targets"]
+          assert target["status"] == "applied"
+          PY
+          ssh receiver 'cat .dotfleet-wheel-check' | cmp .dotfleet-wheel-check -
+          check_clean receiver
+      - name: Record CI-verified distribution checksums
+        if: matrix.filesystem == 'ext4'
+        shell: bash
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/dist"
+          sha256sum dotfleet-*.whl dotfleet-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            exit 0
+          fi
+          {
+            read -r wheel_hash _
+            read -r sdist_hash archive
+          } < SHA256SUMS
+          version=${archive#dotfleet-}
+          version=${version%.tar.gz}
+          {
+            printf '### CI-verified distribution (%s, Check run %s)\n\n' \
+              "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            printf '```text\nRelease dotfleet %s\n\n' "$version"
+            printf 'check-run-id: %s\n' "$GITHUB_RUN_ID"
+            printf 'wheel-sha256: %s\n' "$wheel_hash"
+            printf 'sdist-sha256: %s\n' "$sdist_hash"
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified dist for release publishing
+        if: matrix.filesystem == 'ext4'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            ${{ runner.temp }}/dist/dotfleet-*.whl
+            ${{ runner.temp }}/dist/dotfleet-*.tar.gz
+            ${{ runner.temp }}/dist/SHA256SUMS
+          retention-days: 30
+          if-no-files-found: error

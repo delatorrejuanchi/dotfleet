@@ -51,6 +51,7 @@ every registered remote.
 - [Configuration][configuration] covers paths, templates, merging and
   permissions.
 - [Usage][usage] covers previews, choices, removals, accounts and automation.
+- [Check][check] and [Publish][publish] define the test and release workflows.
 
 ## Acknowledgements and license
 
@@ -63,4 +64,6 @@ Licensed under the [MIT License][mit].
 [usage]: https://github.com/delatorrejuanchi/dotfleet/blob/main/docs/usage.md
 [choices]: https://github.com/delatorrejuanchi/dotfleet/blob/main/docs/usage.md#resolving-conflicts
 [ssh]: https://github.com/delatorrejuanchi/dotfleet/blob/main/docs/usage.md#remote-accounts
+[check]: https://github.com/delatorrejuanchi/dotfleet/blob/main/.github/workflows/check.yml
+[publish]: https://github.com/delatorrejuanchi/dotfleet/blob/main/.github/workflows/publish.yml
 [mit]: https://github.com/delatorrejuanchi/dotfleet/blob/main/LICENSE
