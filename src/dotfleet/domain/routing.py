@@ -1,6 +1,7 @@
 """Controller-local routes to identified accounts."""
 
 import dataclasses
+import enum
 import typing
 
 from dotfleet import contract
@@ -72,3 +73,9 @@ class RemoteTarget:
 
 
 TargetDefinition = LocalTarget | RemoteTarget
+
+
+class Registration(enum.StrEnum):
+    ADDED = "added"
+    UNCHANGED = "unchanged"
+    REFRESHED = "refreshed"

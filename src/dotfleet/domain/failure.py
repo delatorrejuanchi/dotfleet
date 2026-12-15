@@ -2,7 +2,7 @@
 
 import enum
 
-from dotfleet.domain import routing
+from dotfleet.domain import routing, selection
 
 
 class BlockReason(enum.StrEnum):
@@ -88,6 +88,14 @@ class DirtyWorktreeError(ValueError):
     def __init__(self, dirty_paths: tuple[str, ...]) -> None:
         self.dirty_paths = dirty_paths
         super().__init__("default deployment requires a clean Git worktree")
+
+
+class UnknownRemoteError(ValueError):
+    """Named remote is not registered on this controller."""
+
+    def __init__(self, alias: selection.RemoteAlias) -> None:
+        self.alias = alias
+        super().__init__(f"unknown remote {alias}")
 
 
 def classify_target_error(error: BaseException) -> tuple[BlockReason, str]:
