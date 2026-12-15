@@ -5,6 +5,8 @@ import unittest
 from dotfleet import contract
 from dotfleet.contract import filesystem
 from dotfleet.domain import (
+    failure,
+    routing,
     selection,
 )
 from dotfleet.domain.key_path import KeyPath
@@ -38,6 +40,62 @@ class AccountSelectionTests(unittest.TestCase):
         self.assertEqual(selection.DEFAULT_SELECTION.label, "self")
         self.assertFalse(selection.ALL_TARGETS.is_self_only)
         self.assertEqual(selection.ALL_TARGETS.label, "all")
+
+
+class TargetFailureTests(unittest.TestCase):
+    def test_classifier_preserves_actionable_target_failures(self) -> None:
+        for error, expected in (
+            (
+                failure.HostKeyVerificationError(
+                    routing.SshDestination("desk"), "key changed"
+                ),
+                failure.BlockReason.TRUST_FAILURE,
+            ),
+            (
+                failure.SshCommandTimeout("timeout"),
+                failure.BlockReason.TARGET_EXECUTION_FAILED,
+            ),
+            (failure.TargetIdentityMismatch("UUID"), failure.BlockReason.TRUST_FAILURE),
+            (failure.TargetNotEnrolled("absent"), failure.BlockReason.NOT_ENROLLED),
+            (
+                failure.TargetObservationUnsupported("directory"),
+                failure.BlockReason.TARGET_OBSERVATION_UNSUPPORTED,
+            ),
+            (
+                failure.TargetAuthenticationFailed("authentication"),
+                failure.BlockReason.AUTHENTICATION_FAILURE,
+            ),
+            (failure.TargetBusy("lock"), failure.BlockReason.TARGET_BUSY),
+            (failure.TargetUnreachable("network"), failure.BlockReason.UNREACHABLE),
+            (
+                failure.TargetCommandNotStarted("transport"),
+                failure.BlockReason.UNREACHABLE,
+            ),
+            (
+                OSError("local filesystem failure"),
+                failure.BlockReason.TARGET_EXECUTION_FAILED,
+            ),
+            (
+                failure.TargetStateInvalid("ledger"),
+                failure.BlockReason.TARGET_STATE_INVALID,
+            ),
+            (
+                ValueError("invalid observation"),
+                failure.BlockReason.TARGET_STATE_INVALID,
+            ),
+            (
+                failure.DeploymentUncertain("publication"),
+                failure.BlockReason.TARGET_EXECUTION_FAILED,
+            ),
+            (
+                failure.TargetProtocolError("response"),
+                failure.BlockReason.TARGET_EXECUTION_FAILED,
+            ),
+        ):
+            with self.subTest(error=type(error)):
+                self.assertEqual(
+                    failure.classify_target_error(error), (expected, str(error))
+                )
 
 
 class FilesystemValueTests(unittest.TestCase):

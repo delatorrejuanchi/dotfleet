@@ -20,6 +20,10 @@ _SOURCE_ID = re.compile(rf"{NAME_PART}(?:/{NAME_PART})*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 GIT_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
+SESSION_PREFIX = "dotfleet-session\t1\t"
+FRAME_PREFIX = "dotfleet-response\t1\t"
+FRAME_SUFFIX = "\n"
+
 type JsonObject = dict[str, typing.Any]
 
 
@@ -192,6 +196,22 @@ class ResourceKind(RecordEnum):
     @property
     def is_document(self) -> bool:
         return self in (ResourceKind.TOML, ResourceKind.JSON)
+
+
+class Interruption(enum.StrEnum):
+    SIGINT = "SIGINT"
+    SIGTERM = "SIGTERM"
+    SIGHUP = "SIGHUP"
+
+    @property
+    def exit_code(self) -> int:
+        match self:
+            case Interruption.SIGINT:
+                return 130
+            case Interruption.SIGTERM:
+                return 143
+            case Interruption.SIGHUP:
+                return 129
 
 
 class SourceMembership(RecordEnum):

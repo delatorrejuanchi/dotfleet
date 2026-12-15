@@ -52,6 +52,7 @@ target-version = "py314"
 
 [tool.ruff.per-file-target-version]
 "src/dotfleet/contract/**" = "py312"
+"src/dotfleet/target_runtime/**" = "py312"
 
 [tool.ruff.lint]
 select = [

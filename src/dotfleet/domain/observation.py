@@ -11,6 +11,17 @@ from dotfleet.domain.key_path import KeyPath
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class TargetDescription:
+    """Account-wide inventory for target show, independent of any one source."""
+
+    hostname: str
+    operating_system: accounts.OperatingSystem
+    target_identity: contract.TargetIdentity | None
+    accepted_sources: tuple[contract.SourceId, ...]
+    inventory_error: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class TargetObservation:
     enrollment: accounts.TargetEnrollment
     operating_system: accounts.OperatingSystem

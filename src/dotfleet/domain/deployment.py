@@ -3,6 +3,7 @@
 import dataclasses
 import enum
 
+from dotfleet import contract
 from dotfleet.domain import (
     document_keys,
     observation,
@@ -14,6 +15,13 @@ from dotfleet.domain import (
     transition,
 )
 from dotfleet.domain.key_path import KeyPath
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ApplyOutcome:
+    """Result returned after a completed apply."""
+
+    interrupted: contract.Interruption | None = None
 
 
 class OwnershipAction(enum.StrEnum):
