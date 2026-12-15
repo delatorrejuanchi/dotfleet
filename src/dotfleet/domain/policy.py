@@ -41,6 +41,13 @@ def _split_spec(raw: str) -> tuple[filesystem.DestinationPath, str | None]:
     ), pointer
 
 
+def parse_destination(raw: str) -> filesystem.DestinationPath:
+    destination, pointer = _split_spec(raw)
+    if pointer is not None:
+        raise ValueError(f"expected a destination, not a key: {raw!r}")
+    return destination
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class ChoiceRule:
     destination: filesystem.DestinationPath

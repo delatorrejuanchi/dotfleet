@@ -29,6 +29,9 @@ Homepage = "https://github.com/delatorrejuanchi/dotfleet"
 Repository = "https://github.com/delatorrejuanchi/dotfleet"
 Issues = "https://github.com/delatorrejuanchi/dotfleet/issues"
 
+[project.scripts]
+dotfleet = "dotfleet.cli:main"
+
 [dependency-groups]
 dev = [
     "hypothesis>=6.135,<7",
