@@ -82,6 +82,14 @@ class DeploymentUncertain(TargetExecutionFailed):
     """The target may have accepted some decisions. Inspect before retrying."""
 
 
+class DirtyWorktreeError(ValueError):
+    """Default deployment requires a clean Git worktree."""
+
+    def __init__(self, dirty_paths: tuple[str, ...]) -> None:
+        self.dirty_paths = dirty_paths
+        super().__init__("default deployment requires a clean Git worktree")
+
+
 def classify_target_error(error: BaseException) -> tuple[BlockReason, str]:
     match error:
         case TrustFailure():

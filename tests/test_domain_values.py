@@ -8,6 +8,7 @@ from dotfleet.domain import (
     failure,
     routing,
     selection,
+    source,
 )
 from dotfleet.domain.key_path import KeyPath
 
@@ -40,6 +41,26 @@ class AccountSelectionTests(unittest.TestCase):
         self.assertEqual(selection.DEFAULT_SELECTION.label, "self")
         self.assertFalse(selection.ALL_TARGETS.is_self_only)
         self.assertEqual(selection.ALL_TARGETS.label, "all")
+
+
+class SourceValueAdmissionTests(unittest.TestCase):
+    def test_exclusions_use_relative_case_sensitive_globs(self) -> None:
+        for invalid in (
+            "",
+            "/absolute",
+            "./relative",
+            "a/../b",
+            "a//b",
+            "a/",
+            "a\\b",
+            "bad\x00",
+            "bad\ud800",
+        ):
+            with self.subTest(pattern=repr(invalid)), self.assertRaises(ValueError):
+                source.RelativeGlob(invalid)
+        pattern = source.RelativeGlob(".config/**/*.json")
+        self.assertTrue(pattern.excludes(".config/ui/settings.json"))
+        self.assertFalse(pattern.excludes(".config/ui/settings.JSON"))
 
 
 class TargetFailureTests(unittest.TestCase):
